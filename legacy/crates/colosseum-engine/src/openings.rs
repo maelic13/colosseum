@@ -3,8 +3,10 @@
 //! positions ([`ResolvedOpening`]) the scheduler assigns to encounters.
 //!
 //! - **EPD**: each non-empty, non-comment line is one position. The four required
-//!   EPD fields (`board stm castling ep`) are completed into a full FEN; any
-//!   trailing opcodes are ignored.
+//!   EPD fields (`board stm castling ep`) are completed into a full FEN with the
+//!   line's move counters: two integers right after the four fields (a FEN's
+//!   halfmove clock and fullmove number), else the `hmvc` and `fmvn` opcodes,
+//!   else `0 1`. Other opcodes are ignored.
 //! - **PGN**: each game's first `plies` half-moves form one opening line, replayed
 //!   from the game's start position (the `FEN` tag if present, else the standard
 //!   start). The opening is stored as `start_fen` + the UCI moves to pre-play, so
@@ -332,7 +334,8 @@ fn parse_epd_lines(text: &str) -> OpeningList {
 /// Complete an EPD line into a full, validated FEN string.
 ///
 /// EPD carries `board stm castling ep` plus optional opcodes; FEN additionally
-/// needs halfmove and fullmove counters, which we default to `0 1`.
+/// needs the halfmove clock and the fullmove number, taken as
+/// [`epd_counters`] finds them.
 fn epd_to_fen(line: &str) -> Option<String> {
     let mut fen = String::new();
     epd_fen_into(line, &mut fen).then_some(fen)
@@ -342,22 +345,89 @@ fn epd_to_fen(line: &str) -> Option<String> {
 /// standard-chess position.
 fn epd_fen_into(line: &str, fen: &mut String) -> bool {
     fen.clear();
-    let mut fields = line.split_whitespace();
+    let mut rest = line;
     for index in 0..4 {
-        let Some(field) = fields.next() else {
+        let Some((field, after)) = next_token(rest) else {
             return false;
         };
         if index > 0 {
             fen.push(' ');
         }
         fen.push_str(field);
+        rest = after;
     }
-    fen.push_str(" 0 1");
+    let (halfmoves, fullmoves) = epd_counters(rest);
+    fen.push(' ');
+    fen.push_str(halfmoves);
+    fen.push(' ');
+    fen.push_str(fullmoves);
     // Validate by round-tripping through shakmaty.
     fen.parse::<Fen>()
         .ok()
         .and_then(|f| f.into_position::<Chess>(CastlingMode::Standard).ok())
         .is_some()
+}
+
+/// The first whitespace-separated token of `text` and what follows it.
+fn next_token(text: &str) -> Option<(&str, &str)> {
+    let text = text.trim_start();
+    if text.is_empty() {
+        return None;
+    }
+    let end = text.find(char::is_whitespace).unwrap_or(text.len());
+    Some((&text[..end], &text[end..]))
+}
+
+/// An EPD line's halfmove clock and fullmove number, from what follows its
+/// four fields: two integers there are a FEN's counters; otherwise the
+/// `hmvc` and `fmvn` opcodes, either one defaulting when the other is given
+/// alone; otherwise `0 1`.
+fn epd_counters(rest: &str) -> (&str, &str) {
+    let is_count = |token: &str| !token.is_empty() && token.bytes().all(|b| b.is_ascii_digit());
+    if let Some((halfmoves, after)) = next_token(rest)
+        && let Some((fullmoves, _)) = next_token(after)
+        && is_count(halfmoves)
+        && is_count(fullmoves)
+    {
+        return (halfmoves, fullmoves);
+    }
+    // Most lines of a large book name neither opcode; they skip the scan.
+    if !rest.contains("hmvc") && !rest.contains("fmvn") {
+        return ("0", "1");
+    }
+    let (mut halfmoves, mut fullmoves) = (None, None);
+    for operation in epd_operations(rest) {
+        let mut words = operation.split_whitespace();
+        let (Some(opcode), Some(operand), None) = (words.next(), words.next(), words.next()) else {
+            continue;
+        };
+        match opcode {
+            "hmvc" => halfmoves = Some(operand),
+            "fmvn" => fullmoves = Some(operand),
+            _ => {}
+        }
+    }
+    (halfmoves.unwrap_or("0"), fullmoves.unwrap_or("1"))
+}
+
+/// The `;`-terminated operations of an EPD line's opcode part; a `;` inside
+/// a quoted operand does not end one.
+fn epd_operations(text: &str) -> Vec<&str> {
+    let mut quoted = false;
+    let mut start = 0;
+    let mut operations = Vec::new();
+    for (index, byte) in text.bytes().enumerate() {
+        match byte {
+            b'"' => quoted = !quoted,
+            b';' if !quoted => {
+                operations.push(&text[start..index]);
+                start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    operations.push(&text[start..]);
+    operations
 }
 
 /// Parse PGN games, taking the first `plies` half-moves of each as an opening.
@@ -833,6 +903,55 @@ r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - bm Nf6;
         assert!(openings.get(0).moves.is_empty());
         // The second line's trailing opcode is ignored; FEN is still valid.
         assert!(position_from_fen(openings.start_fen(1).unwrap()).is_some());
+    }
+
+    #[test]
+    fn an_epd_line_keeps_its_move_counters() {
+        const BOARD: &str = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq -";
+        let cases = [
+            // A FEN's two counters, with or without opcodes after them.
+            ("2 4", "2 4"),
+            ("12 31 bm Bb5; hmvc 0;", "12 31"),
+            // The opcodes, in either order, and each alone.
+            ("hmvc 3; fmvn 7;", "3 7"),
+            ("id \"x\"; fmvn 9; hmvc 1", "1 9"),
+            ("fmvn 5;", "0 5"),
+            ("hmvc 6;", "6 1"),
+            // A quoted operand is not an operation.
+            ("id \"a; hmvc 9; fmvn 9\";", "0 1"),
+            // One integer is not a pair of counters.
+            ("5 bm Bb5;", "0 1"),
+            ("", "0 1"),
+            ("bm Bb5; id \"Ruy Lopez\";", "0 1"),
+        ];
+        let mut fen = String::new();
+        for (rest, counters) in cases {
+            let line = format!("{BOARD} {rest}");
+            assert!(epd_fen_into(&line, &mut fen), "{line}");
+            assert_eq!(fen, format!("{BOARD} {counters}"), "{line}");
+        }
+        // The counters are the book's as written; ones that make no FEN
+        // reject the line, as a bad board does.
+        assert_eq!(
+            epd_to_fen(&format!("{BOARD} 0 0")),
+            Some(format!("{BOARD} 0 0"))
+        );
+        assert_eq!(epd_to_fen(&format!("{BOARD} hmvc x;")), None);
+    }
+
+    #[test]
+    fn an_epd_opening_reaches_the_engine_and_the_pgn_with_its_move_number() {
+        let (_dir, path) = write_temp(
+            "counters.epd",
+            "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - hmvc 2; fmvn 3;\n",
+        );
+        let openings = load_openings(&OpeningBook::new(path)).unwrap();
+        let fen = openings.start_fen(0).unwrap();
+        assert!(fen.ends_with(" w KQkq - 2 3"), "{fen}");
+        assert_eq!(
+            fen_after(Some(fen), &["f1b5".into()]).unwrap(),
+            "r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3"
+        );
     }
 
     #[test]

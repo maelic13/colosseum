@@ -6,6 +6,14 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- **EPD openings keep their move number.** A position from an EPD book
+  always started at move 1 with the fifty-move count at zero, whatever the
+  book said. It now takes the halfmove clock and fullmove number written
+  after the position, or the `hmvc` and `fmvn` opcodes, and only falls
+  back to `0 1` when the line gives neither. Engines, the fifty-move rule
+  and the saved PGN's move numbers all follow.
+
 ---
 
 ## [1.2.1] — 2026-11-22
