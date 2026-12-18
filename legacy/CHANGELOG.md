@@ -6,6 +6,10 @@ Versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+---
+
+## [1.2.2] — 2026-12-18
+
 ### Fixed
 - **EPD openings keep their move number.** A position from an EPD book
   always started at move 1 with the fifty-move count at zero, whatever the
@@ -351,6 +355,7 @@ UCI pondering, and Linux packages.
 
 ---
 
-[Unreleased]: https://github.com/maelic13/colosseum/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/maelic13/colosseum/compare/v1.2.2...HEAD
+[1.2.2]: https://github.com/maelic13/colosseum/releases/tag/v1.2.2
 [1.2.1]: https://github.com/maelic13/colosseum/releases/tag/v1.2.1
 [1.2.0]: https://github.com/maelic13/colosseum/releases/tag/v1.2.0
