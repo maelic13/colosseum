@@ -276,7 +276,7 @@ product rules across.
   1.x installer identities.
 - **Tags and versions.** Plain `vX.Y.Z` tags for both generations
   (ADR-0001). 1.x, in `legacy/` until 2.0.0, continues from **1.2.0**
-  (now **1.2.1**, 2026-11-22), whose update check reads `v` tags;
+  (now **1.2.2**, 2026-12-18), whose update check reads `v` tags;
   installed 1.1.0 copies, which accept only `gui-v` tags, are not offered
   it, and that is accepted. 2.0's first release is **2.0.0**, the
   Colosseum brand continuing, and every 1.x from 1.2.0 on is offered it. No bridge release. A release is named `Colosseum X.Y.Z`
